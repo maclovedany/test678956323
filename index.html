@@ -1,0 +1,197 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>할일 칸반</title>
+<style>
+  :root {
+    --bg: #f4f5f7; --col: #ebecf0; --card: #fff; --text: #172b4d; --muted: #6b778c;
+    --accent: #3b6fd8; --danger: #d64545; --border: #dfe1e6; --drop: #d6e4ff;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #1b1d21; --col: #25282e; --card: #2f333a; --text: #e6e8eb; --muted: #9aa1ab;
+      --accent: #6b9bff; --danger: #ff6b6b; --border: #3a3f47; --drop: #2c3a55;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Apple SD Gothic Neo", "Malgun Gothic", sans-serif;
+  }
+  header { padding: 20px 24px 8px; display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; }
+  header h1 { margin: 0; font-size: 22px; white-space: nowrap; }
+  header span { color: var(--muted); font-size: 14px; }
+  .board {
+    display: grid; grid-template-columns: repeat(3, minmax(260px, 1fr));
+    gap: 16px; padding: 16px 24px 32px; align-items: start;
+  }
+  @media (max-width: 860px) { .board { grid-template-columns: 1fr; padding: 16px; } }
+  .column { background: var(--col); border-radius: 10px; padding: 12px; min-height: 200px; }
+  .column h2 { margin: 0 0 10px; font-size: 15px; display: flex; justify-content: space-between; }
+  .column h2 .count { color: var(--muted); font-weight: normal; }
+  .list { min-height: 60px; display: flex; flex-direction: column; gap: 8px; border-radius: 8px; transition: background .15s; }
+  .list.over { background: var(--drop); }
+  .card {
+    background: var(--card); border: 1px solid var(--border); border-radius: 8px;
+    padding: 10px 12px; cursor: grab; display: flex; gap: 8px; align-items: flex-start;
+    box-shadow: 0 1px 2px rgba(0,0,0,.06);
+  }
+  .card.dragging { opacity: .4; }
+  .card .text { flex: 1; white-space: pre-wrap; word-break: break-word; font-size: 14px; line-height: 1.45; outline: none; }
+  .card .text[contenteditable="true"] { cursor: text; }
+  .column[data-status="done"] .card .text { text-decoration: line-through; color: var(--muted); }
+  .card .actions { display: flex; gap: 2px; opacity: 0; transition: opacity .15s; }
+  .card:hover .actions, .card:focus-within .actions { opacity: 1; }
+  .icon-btn {
+    border: none; background: none; color: var(--muted); cursor: pointer;
+    font-size: 14px; padding: 2px 5px; border-radius: 4px;
+  }
+  .icon-btn:hover { background: var(--col); color: var(--text); }
+  .icon-btn.del:hover { color: var(--danger); }
+  form.add { margin-top: 10px; display: flex; gap: 6px; }
+  form.add input {
+    flex: 1; min-width: 0; padding: 8px 10px; border-radius: 6px; border: 1px solid var(--border);
+    background: var(--card); color: var(--text); font-size: 14px;
+  }
+  form.add button {
+    padding: 8px 12px; border: none; border-radius: 6px; background: var(--accent);
+    color: #fff; font-size: 14px; cursor: pointer;
+  }
+  .empty { color: var(--muted); font-size: 13px; text-align: center; padding: 14px 0; }
+</style>
+</head>
+<body>
+<header>
+  <h1>할일 칸반</h1>
+  <span>카드를 끌어서 옮기고, 더블클릭으로 수정하세요. 데이터는 이 브라우저에만 저장됩니다.</span>
+</header>
+
+<main class="board" id="board"></main>
+
+<script>
+const STORAGE_KEY = 'kanban-todos-v1';
+const COLUMNS = [
+  { id: 'todo',  title: '할 일' },
+  { id: 'doing', title: '진행 중' },
+  { id: 'done',  title: '완료' },
+];
+
+let tasks = load();
+
+function load() {
+  try { return JSON.parse(localStorage.getItem(STORAGE_KEY)) || []; }
+  catch { return []; }
+}
+function save() {
+  try { localStorage.setItem(STORAGE_KEY, JSON.stringify(tasks)); } catch {}
+}
+
+const board = document.getElementById('board');
+
+function render() {
+  board.innerHTML = '';
+  for (const col of COLUMNS) {
+    const items = tasks.filter(t => t.status === col.id);
+    const section = document.createElement('section');
+    section.className = 'column';
+    section.dataset.status = col.id;
+    section.innerHTML = `
+      <h2>${col.title} <span class="count">${items.length}</span></h2>
+      <div class="list"></div>
+      <form class="add"><input placeholder="새 할일 추가" maxlength="300"><button>추가</button></form>`;
+    const list = section.querySelector('.list');
+    if (!items.length) list.innerHTML = '<div class="empty">비어 있음</div>';
+    items.forEach(t => list.appendChild(cardEl(t)));
+    setupDrop(list, col.id);
+    section.querySelector('form').addEventListener('submit', e => {
+      e.preventDefault();
+      const input = e.target.querySelector('input');
+      const text = input.value.trim();
+      if (!text) return;
+      tasks.push({ id: crypto.randomUUID ? crypto.randomUUID() : String(Date.now() + Math.random()), text, status: col.id });
+      save(); render();
+      board.querySelector(`.column[data-status="${col.id}"] input`).focus();
+    });
+    board.appendChild(section);
+  }
+}
+
+function cardEl(t) {
+  const el = document.createElement('div');
+  el.className = 'card';
+  el.draggable = true;
+  el.dataset.id = t.id;
+  el.innerHTML = `<div class="text"></div>
+    <div class="actions">
+      <button class="icon-btn edit" title="수정">✎</button>
+      <button class="icon-btn del" title="삭제">✕</button>
+    </div>`;
+  const text = el.querySelector('.text');
+  text.textContent = t.text;
+
+  const startEdit = () => {
+    el.draggable = false;
+    text.contentEditable = 'true';
+    text.focus();
+    document.getSelection().selectAllChildren(text);
+  };
+  const finishEdit = () => {
+    text.contentEditable = 'false';
+    el.draggable = true;
+    const v = text.textContent.trim();
+    if (!v) { text.textContent = t.text; return; }
+    t.text = v; save();
+  };
+  text.addEventListener('dblclick', startEdit);
+  el.querySelector('.edit').addEventListener('click', startEdit);
+  text.addEventListener('blur', finishEdit);
+  text.addEventListener('keydown', e => {
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); text.blur(); }
+    if (e.key === 'Escape') { text.textContent = t.text; text.blur(); }
+  });
+  el.querySelector('.del').addEventListener('click', () => {
+    if (!confirm('이 할일을 삭제할까요?')) return;
+    tasks = tasks.filter(x => x.id !== t.id);
+    save(); render();
+  });
+
+  el.addEventListener('dragstart', e => {
+    el.classList.add('dragging');
+    e.dataTransfer.setData('text/plain', t.id);
+    e.dataTransfer.effectAllowed = 'move';
+  });
+  el.addEventListener('dragend', () => el.classList.remove('dragging'));
+  return el;
+}
+
+function setupDrop(list, status) {
+  list.addEventListener('dragover', e => {
+    e.preventDefault();
+    list.classList.add('over');
+  });
+  list.addEventListener('dragleave', e => {
+    if (!list.contains(e.relatedTarget)) list.classList.remove('over');
+  });
+  list.addEventListener('drop', e => {
+    e.preventDefault();
+    list.classList.remove('over');
+    const id = e.dataTransfer.getData('text/plain');
+    const moving = tasks.find(t => t.id === id);
+    if (!moving) return;
+    // 놓은 위치 바로 아래에 있는 카드 앞에 넣기
+    const after = [...list.querySelectorAll('.card:not(.dragging)')]
+      .find(c => e.clientY < c.getBoundingClientRect().top + c.offsetHeight / 2);
+    tasks = tasks.filter(t => t.id !== id);
+    moving.status = status;
+    const idx = after ? tasks.findIndex(t => t.id === after.dataset.id) : -1;
+    if (idx === -1) tasks.push(moving); else tasks.splice(idx, 0, moving);
+    save(); render();
+  });
+}
+
+render();
+</script>
+</body>
+</html>
